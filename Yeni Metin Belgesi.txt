@@ -1,0 +1,26 @@
+# STM32CubeIDE / Eclipse Özel Dosyaları
+.metadata/
+.settings/
+*.launch
+
+# Derleme (Build) Çıktıları (Kesinlikle git'e eklenmemeli)
+Debug/
+Release/
+*.o
+*.obj
+*.elf
+*.bin
+*.hex
+*.map
+*.list
+*.su
+
+# İşletim Sistemi Kalıntıları
+.DS_Store
+Thumbs.db
+*.bak
+*~
+*.tmp
+
+# Otomatik oluşturulan ve projeye özel olmayan dosyalar
+# (Kendi yazdığınız kodlar Core/Src ve Core/Inc içindedir, onlar git'e gidecek)
