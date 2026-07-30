@@ -9,14 +9,23 @@
 #define INC_FC_COMM_H_
 
 #include <stdint.h>
+#include "stm32f4xx_hal.h" // UART handle için gerekli
+#include "mavlink/common/mavlink.h" // Kendi projendeki MAVLink klasör yoluna göre gerekirse düzelt
 
 // F405'ten (ArduPilot) MAVLink ile gelen veriler
 extern float fc_gps_lat;
 extern float fc_gps_lon;
 extern float fc_gps_alt;
 extern uint8_t fc_connected;
+extern UART_HandleTypeDef huart1; // F405 ile haberleştiğimiz UART portu (senin konfigürasyonuna göre değişebilir)
+extern uint32_t last_gps_time;
 
 // Fonksiyon prototipi
 void MAVLink_Parse_Char(uint8_t c);
+
+// MAVLink TX Fonksiyonları
+void FC_Send_MAVLink_Message(mavlink_message_t *msg);
+void FC_Send_Command_Long(uint16_t command, float param1, float param2, float param3, float param4, float param5, float param6, float param7);
+void FC_Set_Servo(uint8_t servo_no, uint16_t pwm_value);
 
 #endif /* INC_FC_COMM_H_ */

@@ -36,6 +36,9 @@ void Sensors_Init(void) {
         // Gyro ölçeğini yapılandırma: +/- 250 dps (0x00) -> 1 LSB = 131 dps
         data = 0x00;
         HAL_I2C_Mem_Write(&hi2c1, MPU9250_I2C_ADDR, 0x1B, 1, &data, 1, 100);
+
+        data = 0x18;
+        HAL_I2C_Mem_Write(&hi2c1, MPU9250_I2C_ADDR, 0x1C, 1, &data, 1, 100);
     } else {
         is_mpu9250_connected = 0;
     }
@@ -115,9 +118,9 @@ void MPU9250_Read_Angles(void) {
         int16_t gyro_y_raw = (buffer[10] << 8) | buffer[11];
         int16_t gyro_z_raw = (buffer[12] << 8) | buffer[13];
 
-        float ax = accel_x_raw / 16384.0f;
-        float ay = accel_y_raw / 16384.0f;
-        float az = accel_z_raw / 16384.0f;
+        float ax = accel_x_raw / 2048.0f;
+        float ay = accel_y_raw / 2048.0f;
+        float az = accel_z_raw / 2048.0f;
 
         // Gyro Sensitivitesi: +/- 250 dps için LSB = 131.0
         float gx = gyro_x_raw / 131.0f;
@@ -136,8 +139,13 @@ void MPU9250_Read_Angles(void) {
         // Complementary Filter: %98 Gyro (Ani hareketler), %2 İvmeölçer (Uzun vadeli yerçekimi doğrulaması)
         my_sensors.roll  = 0.98f * (my_sensors.roll  + gx * dt) + 0.02f * accel_roll;
         my_sensors.pitch = 0.98f * (my_sensors.pitch + gy * dt) + 0.02f * accel_pitch;
+
+
         // Not: gy ekseninin yönü sensörün karta lehimleniş şekline göre (+ veya -) ayarlanabilir.
         // Titreşimli ortamlarda (motor açıkken) %98 gyro filtresi pürüzsüz sonuç verecektir.
+
+        // YENİ EKLENEN SATIR: Z ekseni fiziksel ivmesini kaydet (State Machine okuyabilsin diye)
+        my_sensors.accel_z_g = az;
     }
 }
 

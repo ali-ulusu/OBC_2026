@@ -17,7 +17,8 @@ char telemetry_buffer[256];
 void Send_Telemetry_To_Ground_Station(UART_HandleTypeDef *huart) {
 
     // TÜRKSAT Formatı Taslağı: TAKIM_NO, PAKET_SAYACI, BASINÇ, İRTİFA(GY63), SICAKLIK, PITCH(MPU), ROLL(MPU), YAW(MPU), GPS_LAT(F405), GPS_LON(F405), GPS_ALT(F405)
-    int length = snprintf(telemetry_buffer, sizeof(telemetry_buffer),
+    // NOT: pitch ve roll değerlerindeki sapmalar (pitch yaklaşık 6,872365591, roll -1,997096774) manuel olarak offset olarak çıkarılacak mı yoksa ilk anda offset başta mı hesaplanacak, bu değerlerin enreden geldiğine sonradan bakacağım
+	int length = snprintf(telemetry_buffer, sizeof(telemetry_buffer),
                           "948417,%lu,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%.6f,%.6f,%.2f\r\n",
                           packet_count,
                           my_sensors.pressure_Pa,     // GY-63'ten

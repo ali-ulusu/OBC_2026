@@ -22,6 +22,8 @@ typedef struct {
     float pitch;
     float roll;
     float yaw;
+
+    float accel_z_g; // YENİ EKLENEN: Gerçek fiziksel ivme (Hakem için)
 } SensorData_t;
 
 extern SensorData_t my_sensors;
