@@ -25,6 +25,7 @@
 #include "telemetry.h"
 #include "fc_comm.h"
 #include "sensors.h"
+#include "lora_uplink.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -46,10 +47,12 @@
 I2C_HandleTypeDef hi2c1;
 
 UART_HandleTypeDef huart1;
+UART_HandleTypeDef huart2;
 DMA_HandleTypeDef hdma_usart1_tx;
+DMA_HandleTypeDef hdma_usart2_rx;
 
 /* USER CODE BEGIN PV */
-uint8_t rx_byte; // UART'tan okunan tekil bayt
+uint8_t rx_byte; // // MAVLink için kullandığın tek baytlık değişken (UART)
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -58,6 +61,7 @@ static void MX_GPIO_Init(void);
 static void MX_DMA_Init(void);
 static void MX_USART1_UART_Init(void);
 static void MX_I2C1_Init(void);
+static void MX_USART2_UART_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -65,10 +69,18 @@ static void MX_I2C1_Init(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
-    if (huart->Instance == USART1) { // Eğer F405, USART1'e bağlıysa
+    // 1. Eğer veri F405'ten (Uçuş Kontrolcüsünden) geldiyse
+    if (huart->Instance == USART1) {
         MAVLink_Parse_Char(rx_byte);
-        // Bir sonraki baytı okumak için kesmeyi tekrar kur
-        HAL_UART_Receive_IT(huart, &rx_byte, 1);
+        HAL_UART_Receive_IT(huart, &rx_byte, 1); // F405 için kesmeyi tekrar kur
+    }
+
+    // 2. Eğer veri LoRa'dan (Yer İstasyonundan) geldiyse
+    else if (huart->Instance == USART2) {
+        extern uint8_t lora_rx_byte; // LoRa için tanımladığımız değişken
+        LoRa_Parse_Byte(lora_rx_byte);
+        // Not: LoRa'yı DMA Circular modda başlattığımız için burada
+        // tekrar HAL_UART_Receive başlatmamıza GEREK YOKTUR! Kendi kendine döner.
     }
 }
 /* USER CODE END 0 */
@@ -106,6 +118,7 @@ int main(void)
   MX_USART1_UART_Init();
   MX_USB_DEVICE_Init();
   MX_I2C1_Init();
+  MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
   Sensors_Init();
 
@@ -114,6 +127,7 @@ int main(void)
 
   // MAVLink UART Kesmesini Başlat
   HAL_UART_Receive_IT(&huart1, &rx_byte, 1);
+  LoRa_Uplink_Init(&huart2); // USART2'yi LoRa için başlatıyoruz
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -259,6 +273,39 @@ static void MX_USART1_UART_Init(void)
 }
 
 /**
+  * @brief USART2 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_USART2_UART_Init(void)
+{
+
+  /* USER CODE BEGIN USART2_Init 0 */
+
+  /* USER CODE END USART2_Init 0 */
+
+  /* USER CODE BEGIN USART2_Init 1 */
+
+  /* USER CODE END USART2_Init 1 */
+  huart2.Instance = USART2;
+  huart2.Init.BaudRate = 115200;
+  huart2.Init.WordLength = UART_WORDLENGTH_8B;
+  huart2.Init.StopBits = UART_STOPBITS_1;
+  huart2.Init.Parity = UART_PARITY_NONE;
+  huart2.Init.Mode = UART_MODE_TX_RX;
+  huart2.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  huart2.Init.OverSampling = UART_OVERSAMPLING_16;
+  if (HAL_UART_Init(&huart2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN USART2_Init 2 */
+
+  /* USER CODE END USART2_Init 2 */
+
+}
+
+/**
   * Enable DMA controller clock
   */
 static void MX_DMA_Init(void)
@@ -266,8 +313,12 @@ static void MX_DMA_Init(void)
 
   /* DMA controller clock enable */
   __HAL_RCC_DMA2_CLK_ENABLE();
+  __HAL_RCC_DMA1_CLK_ENABLE();
 
   /* DMA interrupt init */
+  /* DMA1_Stream5_IRQn interrupt configuration */
+  HAL_NVIC_SetPriority(DMA1_Stream5_IRQn, 0, 0);
+  HAL_NVIC_EnableIRQ(DMA1_Stream5_IRQn);
   /* DMA2_Stream7_IRQn interrupt configuration */
   HAL_NVIC_SetPriority(DMA2_Stream7_IRQn, 0, 0);
   HAL_NVIC_EnableIRQ(DMA2_Stream7_IRQn);
@@ -289,8 +340,8 @@ static void MX_GPIO_Init(void)
   /* GPIO Ports Clock Enable */
   __HAL_RCC_GPIOC_CLK_ENABLE();
   __HAL_RCC_GPIOH_CLK_ENABLE();
-  __HAL_RCC_GPIOB_CLK_ENABLE();
   __HAL_RCC_GPIOA_CLK_ENABLE();
+  __HAL_RCC_GPIOB_CLK_ENABLE();
 
   /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(BUZZER_GPIO_Port, BUZZER_Pin, GPIO_PIN_RESET);

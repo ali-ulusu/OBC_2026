@@ -30,7 +30,8 @@ extern bool rescue_telemetry_done;   // 60 saniye sonra telemetriyi kesmek için
 // Dışarıdan Çağrılabilir Fonksiyon Prototipleri
 void StateMachine_Init(void);
 void StateMachine_Update(void);
-
+void StateMachine_Force_Separation(void);
+void StateMachine_Force_APAM(void) ;
 
 
 #endif /* INC_STATE_MACHINE_H_ */

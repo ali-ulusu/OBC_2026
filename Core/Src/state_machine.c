@@ -124,6 +124,57 @@ static bool Is_APAM_Condition_Met(void) {
     return (baro_overspeed && is_high_enough && imu_confirms_fall);
 }
 
+// ========================================================================
+// MANUEL TELEKOMUT MÜDAHALE (OVERRIDE) FONKSİYONLARI
+// ========================================================================
+
+void StateMachine_Force_Separation(void) {
+    // Eğer uydu zaten ayrılmış ve motorları falan açmışsa (Payload Descend, Rescue vs)
+    // geçmişe dönmesini engellemek için güvenlik kontrolü yapıyoruz.
+    if (current_state < STATE_SEPARATION) {
+        current_state = STATE_SEPARATION; // Beyni zorla ayrılma evresine sok!
+    }
+
+    // Pimi fiziksel olarak çek
+    Actuators_Trigger_Separation();
+
+    // Durum makinesindeki sayaçları ve bayrakları o anki zamana göre senkronize et
+    separation_trigger_time = HAL_GetTick();
+    separation_triggered = true;
+
+    // Not: Bu sayede state_machine main döngüsünün ilk turunda doğrudan
+    // Detect_Separation() ile fiziksel şoku kusursuzca yakalayacaktır!
+}
+
+void StateMachine_Force_APAM(void) {
+    // 1. Durum Koruması: Ayrılma doğrulanmadan (STATE_PAYLOAD_DESCEND öncesi)
+    //    veya uydu yere indikten sonra (STATE_RESCUE) APAM AÇILAMAZ!
+    if (current_state < STATE_PAYLOAD_DESCEND || current_state == STATE_RESCUE) {
+        return;
+    }
+
+    // 2. Taşıyıcıdan Çıkış Penceresi (Clearance Window) Koruması:
+    //    Ayrılma doğrulandıktan sonraki ilk 500ms içinde uydu tüpten süzülüyor olabilir.
+    if (is_separated && (HAL_GetTick() - separation_trigger_time < 500)) {
+        return;
+    }
+
+    // 3. Güvenlik: Motorları Kesin Olarak Kapat
+    if(!motors_stopped){
+        Actuators_Stop_Motors();
+        motors_stopped = true;
+    }
+
+    // 4. Otonomi bayraklarını düşür (Hover iptal)
+    hover_mode_active = false;
+    is_physically_hovering = false;
+
+    // 5. APAM Mekanizmasını Tetikle
+    Actuators_Trigger_APAM();
+    apam_deployed = true;
+    apam_deploy_time = HAL_GetTick();
+}
+
 
 // ========================================================================
 // ANA STATE MACHINE FONKSİYONLARI
@@ -193,7 +244,7 @@ void StateMachine_Update(void) {
         case STATE_PAYLOAD_DESCEND:
             // --- SİGMA MOTOR AKTİVASYONU ---
             // Ayrılmadan ~0.5 saniye sonra görev yükü bağımsız hızını (14.4m/s) aldığında motorları aç
-            if (!apam_verified && !motors_started && is_separated) {
+            if (!apam_deployed && !motors_started && is_separated) {
                 if (HAL_GetTick() - separation_trigger_time > 500) {
                     Actuators_Activate_SIGMA();
                     motors_started = true;
