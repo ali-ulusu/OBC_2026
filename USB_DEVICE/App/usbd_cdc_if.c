@@ -263,6 +263,13 @@ static int8_t CDC_Receive_FS(uint8_t* Buf, uint32_t *Len)
   /* USER CODE BEGIN 6 */
   USBD_CDC_SetRxBuffer(&hUsbDeviceFS, &Buf[0]);
   USBD_CDC_ReceivePacket(&hUsbDeviceFS);
+
+  // YENİ EKLENEN KISIM: USB'den gelen paketleri LoRa Parser'ımıza yönlendiriyoruz
+  extern void LoRa_Parse_Byte(uint8_t byte);
+  for(uint32_t i = 0; i < *Len; i++) {
+      LoRa_Parse_Byte(Buf[i]); // Arayüzden gelen komutu beyne ilet
+  }
+
   return (USBD_OK);
   /* USER CODE END 6 */
 }

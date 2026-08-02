@@ -12,6 +12,7 @@
 #include "sensors.h"
 #include "actuators.h"
 #include "fc_comm.h"
+#include "autonomy.h"
 #include <math.h>
 #include <string.h>
 
@@ -49,6 +50,7 @@ static uint32_t hover_start_time = 0;
 static bool hover_mode_active = false;     // Yazılımsal komut durumu
 static bool is_physically_hovering = false;// Fiziksel gerçekleşme durumu
 static bool is_hover_done = false;
+static uint32_t last_autonomy_tick = 0;
 
 // --- Hata Toleransı Sayacı ---
 static uint8_t speed_error_counter = 0;
@@ -67,7 +69,7 @@ static void Calculate_Kinematics(void) {
     float dt = (float)(now - last_time) / 1000.0f;
 
     // Sayısal türev hatasını önlemek için 50ms (20Hz) örnekleme
-    if (dt > 0.05f) {
+    if (dt >= 0.05f) {
         current_vertical_velocity = (my_sensors.filtered_alt_m - last_altitude) / dt;
 
         last_altitude = my_sensors.filtered_alt_m;
@@ -248,6 +250,7 @@ void StateMachine_Update(void) {
                 if (HAL_GetTick() - separation_trigger_time > 500) {
                     Actuators_Activate_SIGMA();
                     motors_started = true;
+                    Autonomy_Init();
                 }
             }
 
@@ -256,7 +259,6 @@ void StateMachine_Update(void) {
                 if (hover_start_time == 0) {
                     hover_start_time = HAL_GetTick();
                     hover_mode_active = true; // 1. Otonomi başladı, hız denetimini hemen askıya al!
-                    // Autonomy_Hover_Start();
                 }
 
                 if (fabsf(current_vertical_velocity) <= 1.0f) {
@@ -270,13 +272,21 @@ void StateMachine_Update(void) {
                     hover_mode_active = false;
                     is_physically_hovering = false;
                     is_hover_done = true;
-                    // Autonomy_Hover_Stop();
                 }
             }
             else if (is_hover_done || my_sensors.filtered_alt_m < 190.0f) {
                 // Güvenlik: Hover bittiyse veya rüzgar uydunun irtifasını kaybettirdiyse
                 hover_mode_active = false;
                 is_physically_hovering = false;
+            }
+
+
+            // --- OTONOMİ KOMUT AKIŞI (10 Hz / 100ms Periyotla MAVLink Gönderimi) ---
+            if (motors_started && !apam_deployed) {
+            	if (HAL_GetTick() - last_autonomy_tick >= 100) { // 100ms (10Hz) F405 besleme periyodu
+            		last_autonomy_tick = HAL_GetTick();
+                    Autonomy_Update(hover_mode_active); // Spiral veya Hover hız emrini fırlatır
+                }
             }
 
             // --- İNİŞ HIZI KONTROLÜ (HATA 0) ---

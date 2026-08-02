@@ -18,6 +18,7 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include "fatfs.h"
 #include "usb_device.h"
 
 /* Private includes ----------------------------------------------------------*/
@@ -26,6 +27,9 @@
 #include "fc_comm.h"
 #include "sensors.h"
 #include "lora_uplink.h"
+#include "state_machine.h"
+#include "actuators.h"
+#include "sd_card.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -46,10 +50,17 @@
 /* Private variables ---------------------------------------------------------*/
 I2C_HandleTypeDef hi2c1;
 
+RTC_HandleTypeDef hrtc;
+
+SPI_HandleTypeDef hspi1;
+DMA_HandleTypeDef hdma_spi1_rx;
+DMA_HandleTypeDef hdma_spi1_tx;
+
 UART_HandleTypeDef huart1;
 UART_HandleTypeDef huart2;
 DMA_HandleTypeDef hdma_usart1_tx;
 DMA_HandleTypeDef hdma_usart2_rx;
+DMA_HandleTypeDef hdma_usart2_tx;
 
 /* USER CODE BEGIN PV */
 uint8_t rx_byte; // // MAVLink için kullandığın tek baytlık değişken (UART)
@@ -62,6 +73,8 @@ static void MX_DMA_Init(void);
 static void MX_USART1_UART_Init(void);
 static void MX_I2C1_Init(void);
 static void MX_USART2_UART_Init(void);
+static void MX_RTC_Init(void);
+static void MX_SPI1_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -119,44 +132,59 @@ int main(void)
   MX_USB_DEVICE_Init();
   MX_I2C1_Init();
   MX_USART2_UART_Init();
+  MX_RTC_Init();
+  MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
+  // 1. Paket Sayacını Kurtarma (Reset Koruması)
+  HAL_PWR_EnableBkUpAccess();
+  packet_count = HAL_RTCEx_BKUPRead(&hrtc, RTC_BKP_DR1);
+  if (packet_count == 0) {
+      packet_count = 1;
+  }
+
+  // 2. Donanım ve Mantık Başlatmaları
   Sensors_Init();
-
-  // -- UYDU YERDE BEKLERKEN BASINÇ KALİBRASYONUNU YAP --
   Sensors_CalibrateGround();
+  Actuators_Init();     // EKSİKTİ: Buzzer ve Röle pimlerini kapalı konuma (Safe State) çeker
+  StateMachine_Init();  // Durum makinesini hazırla
+  SD_Card_Init(); // FatFs f_mount ve f_open işlemleri
 
-  // MAVLink UART Kesmesini Başlat
-  HAL_UART_Receive_IT(&huart1, &rx_byte, 1);
-  LoRa_Uplink_Init(&huart2); // USART2'yi LoRa için başlatıyoruz
+  // 3. Haberleşme Başlatmaları
+  HAL_UART_Receive_IT(&huart1, &rx_byte, 1); // F405'ten MAVLink dinlemeye başla
+  LoRa_Uplink_Init(&huart2);                 // USART2'yi LoRa dinlemesi için (DMA) başlat
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
   uint32_t now = HAL_GetTick();
   uint32_t next_telemetry_tick = now + 1000; // İlk gönderim 1 sn sonra
-  uint32_t next_sensor_tick = now + 50;      // İlk okuma 50 ms sonra
   while (1)
   {
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-	  now = HAL_GetTick();
-	  // 1. GÖREV: SENSÖR OKUMA VE FİLTRELEME (Saniyede 20 kez = 50ms)
-	  if (now >= next_sensor_tick) {
-		  Sensors_Read_And_Filter();
-
-	      // Bonus: Otonomi durum makinesini (State Machine) de burada hızlıca çağırabilirsin.
-	      // Ucus_Durumu_Kontrol();
-
-	      next_sensor_tick = now + 50;
-	  }
+	  // 1. SENSÖR VE BEYİN (Serbest Çalışma - Free Running)
+	  // Bu fonksiyonlar arka arkaya maksimum hızda (1000+ Hz) çalışır.
+	  // Kendi içlerindeki if(dt > 0.05) veya if(time > 10ms) gibi engeller sayesinde
+	  // işlemciyi yormadan tam zamanında işlemlerini hallederler.
+	  Sensors_Read_And_Filter();
+	  StateMachine_Update();
 
 	  // 2. GÖREV: TELEMETRİ GÖNDERİMİ (Saniyede 1 kez = 1000ms)
+	  now = HAL_GetTick();
 	  if (now >= next_telemetry_tick) {
-		  Send_Telemetry_To_Ground_Station(NULL);
+		  Send_Telemetry_To_Ground_Station(&huart2);
+		  // Üretilen paketi doğrudan SD karta YAZMA! Onun yerine "Yazılacaklar Kuyruğuna" (Queue) ekle.
+		  // (Böylece while döngüsü milisaniye kaybetmeden devam eder)
+		  SD_Card_Enqueue(telemetry_buffer);
 	      next_telemetry_tick = now + 1000;
 	  }
+	  // 3. SD KART KUYRUĞUNU FİZİKSEL DİSKE YAZMA İŞLEMİ
+	  // Bu satır KESİNLİKLE while(1) İÇİNDE OLMALI!
+	  // Eğer kuyrukta bekleyen paket varsa, FatFs üzerinden DMA'yı tetikler ve arka planda yazdırır.
+	  SD_Card_Process();
   }
+
   /* USER CODE END 3 */
 }
 
@@ -177,8 +205,9 @@ void SystemClock_Config(void)
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
   */
-  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_LSI|RCC_OSCILLATORTYPE_HSE;
   RCC_OscInitStruct.HSEState = RCC_HSE_ON;
+  RCC_OscInitStruct.LSIState = RCC_LSI_ON;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
   RCC_OscInitStruct.PLL.PLLM = 15;
@@ -236,6 +265,111 @@ static void MX_I2C1_Init(void)
   /* USER CODE BEGIN I2C1_Init 2 */
 
   /* USER CODE END I2C1_Init 2 */
+
+}
+
+/**
+  * @brief RTC Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_RTC_Init(void)
+{
+
+  /* USER CODE BEGIN RTC_Init 0 */
+
+  /* USER CODE END RTC_Init 0 */
+
+  RTC_TimeTypeDef sTime = {0};
+  RTC_DateTypeDef sDate = {0};
+
+  /* USER CODE BEGIN RTC_Init 1 */
+
+  /* USER CODE END RTC_Init 1 */
+
+  /** Initialize RTC Only
+  */
+  hrtc.Instance = RTC;
+  hrtc.Init.HourFormat = RTC_HOURFORMAT_24;
+  hrtc.Init.AsynchPrediv = 127;
+  hrtc.Init.SynchPrediv = 255;
+  hrtc.Init.OutPut = RTC_OUTPUT_DISABLE;
+  hrtc.Init.OutPutPolarity = RTC_OUTPUT_POLARITY_HIGH;
+  hrtc.Init.OutPutType = RTC_OUTPUT_TYPE_OPENDRAIN;
+  if (HAL_RTC_Init(&hrtc) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  /* USER CODE BEGIN Check_RTC_BKUP */
+  // Eğer saat daha önce ayarlandıysa (İmza 0x32F2 ise), tekrar 0'a eşitlemeyi ATLA!
+  if (HAL_RTCEx_BKUPRead(&hrtc, RTC_BKP_DR2) != 0x32F2) {
+  /* USER CODE END Check_RTC_BKUP */
+
+  /** Initialize RTC and set the Time and Date
+  */
+  sTime.Hours = 0;
+  sTime.Minutes = 0;
+  sTime.Seconds = 0;
+  sTime.DayLightSaving = RTC_DAYLIGHTSAVING_NONE;
+  sTime.StoreOperation = RTC_STOREOPERATION_RESET;
+  if (HAL_RTC_SetTime(&hrtc, &sTime, RTC_FORMAT_BIN) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sDate.WeekDay = RTC_WEEKDAY_MONDAY;
+  sDate.Month = RTC_MONTH_JANUARY;
+  sDate.Date = 1;
+  sDate.Year = 0;
+
+  if (HAL_RTC_SetDate(&hrtc, &sDate, RTC_FORMAT_BIN) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN RTC_Init 2 */
+  // İlk kez ayarlandığı için imzamızı Backup Register 2'ye yazıyoruz.
+  HAL_PWR_EnableBkUpAccess();
+  HAL_RTCEx_BKUPWrite(&hrtc, RTC_BKP_DR2, 0x32F2);
+  } // IF Bloğunun kapanışı
+  /* USER CODE END RTC_Init 2 */
+
+}
+
+/**
+  * @brief SPI1 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_SPI1_Init(void)
+{
+
+  /* USER CODE BEGIN SPI1_Init 0 */
+
+  /* USER CODE END SPI1_Init 0 */
+
+  /* USER CODE BEGIN SPI1_Init 1 */
+
+  /* USER CODE END SPI1_Init 1 */
+  /* SPI1 parameter configuration*/
+  hspi1.Instance = SPI1;
+  hspi1.Init.Mode = SPI_MODE_MASTER;
+  hspi1.Init.Direction = SPI_DIRECTION_2LINES;
+  hspi1.Init.DataSize = SPI_DATASIZE_8BIT;
+  hspi1.Init.CLKPolarity = SPI_POLARITY_LOW;
+  hspi1.Init.CLKPhase = SPI_PHASE_1EDGE;
+  hspi1.Init.NSS = SPI_NSS_SOFT;
+  hspi1.Init.BaudRatePrescaler = SPI_BAUDRATEPRESCALER_16;
+  hspi1.Init.FirstBit = SPI_FIRSTBIT_MSB;
+  hspi1.Init.TIMode = SPI_TIMODE_DISABLE;
+  hspi1.Init.CRCCalculation = SPI_CRCCALCULATION_DISABLE;
+  hspi1.Init.CRCPolynomial = 10;
+  if (HAL_SPI_Init(&hspi1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN SPI1_Init 2 */
+
+  /* USER CODE END SPI1_Init 2 */
 
 }
 
@@ -319,6 +453,15 @@ static void MX_DMA_Init(void)
   /* DMA1_Stream5_IRQn interrupt configuration */
   HAL_NVIC_SetPriority(DMA1_Stream5_IRQn, 0, 0);
   HAL_NVIC_EnableIRQ(DMA1_Stream5_IRQn);
+  /* DMA1_Stream6_IRQn interrupt configuration */
+  HAL_NVIC_SetPriority(DMA1_Stream6_IRQn, 0, 0);
+  HAL_NVIC_EnableIRQ(DMA1_Stream6_IRQn);
+  /* DMA2_Stream0_IRQn interrupt configuration */
+  HAL_NVIC_SetPriority(DMA2_Stream0_IRQn, 0, 0);
+  HAL_NVIC_EnableIRQ(DMA2_Stream0_IRQn);
+  /* DMA2_Stream2_IRQn interrupt configuration */
+  HAL_NVIC_SetPriority(DMA2_Stream2_IRQn, 0, 0);
+  HAL_NVIC_EnableIRQ(DMA2_Stream2_IRQn);
   /* DMA2_Stream7_IRQn interrupt configuration */
   HAL_NVIC_SetPriority(DMA2_Stream7_IRQn, 0, 0);
   HAL_NVIC_EnableIRQ(DMA2_Stream7_IRQn);
@@ -347,6 +490,9 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_WritePin(BUZZER_GPIO_Port, BUZZER_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
+  HAL_GPIO_WritePin(SD_CS_GPIO_Port, SD_CS_Pin, GPIO_PIN_SET);
+
+  /*Configure GPIO pin Output Level */
   HAL_GPIO_WritePin(SAW_RELAY_GPIO_Port, SAW_RELAY_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin : BUZZER_Pin */
@@ -355,6 +501,13 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(BUZZER_GPIO_Port, &GPIO_InitStruct);
+
+  /*Configure GPIO pin : SD_CS_Pin */
+  GPIO_InitStruct.Pin = SD_CS_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_HIGH;
+  HAL_GPIO_Init(SD_CS_GPIO_Port, &GPIO_InitStruct);
 
   /*Configure GPIO pin : SAW_RELAY_Pin */
   GPIO_InitStruct.Pin = SAW_RELAY_Pin;

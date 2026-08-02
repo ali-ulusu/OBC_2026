@@ -144,6 +144,29 @@ void MPU9250_Read_Angles(void) {
         // Not: gy ekseninin yönü sensörün karta lehimleniş şekline göre (+ veya -) ayarlanabilir.
         // Titreşimli ortamlarda (motor açıkken) %98 gyro filtresi pürüzsüz sonuç verecektir.
 
+        // --- YAW AÇISI HESABI (TILT-COMPENSATED COMPASS) ---
+        // Not: Aşağıdaki radyan çevrimleri ve trigonometrik hesaplar için #include <math.h> gereklidir.
+        float mag_x = 0.0f;
+        float mag_y = 0.0f;
+        float mag_z = 0.0f;
+        // Pitch ve Roll derecelerini radyana çeviriyoruz
+        float pitch_rad = my_sensors.pitch * (M_PI / 180.0f);
+        float roll_rad = my_sensors.roll * (M_PI / 180.0f);
+
+        // Uydunun sağa-sola ve öne-arkaya yatıklığını (tilt) manyetik alan vektörlerinden arındırıyoruz.
+        // DİKKAT: MPU9250 ve AK8963 eksenleri donanımsal olarak farklı yönlere bakabilir.
+        // Eksenleri datasheete göre veya ampirik (deneyerek) eşleştirmen gerekebilir.
+        float X_H = mag_x * cosf(pitch_rad) + mag_y * sinf(roll_rad) * sinf(pitch_rad) + mag_z * cosf(roll_rad) * sinf(pitch_rad);
+        float Y_H = mag_y * cosf(roll_rad) - mag_z * sinf(roll_rad);
+
+        // Atan2 fonksiyonu ile yönelim açısını (radyan) bulup dereceye çeviriyoruz.
+        my_sensors.yaw = atan2f(Y_H, X_H) * (180.0f / M_PI);
+
+        // 0 ile 360 derece arasına normalize ediyoruz (Kuzey 0, Doğu 90, Güney 180, Batı 270)
+        if (my_sensors.yaw < 0.0f) {
+            my_sensors.yaw += 360.0f;
+        }
+
         // YENİ EKLENEN SATIR: Z ekseni fiziksel ivmesini kaydet (State Machine okuyabilsin diye)
         my_sensors.accel_z_g = az;
     }

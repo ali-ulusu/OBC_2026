@@ -59,6 +59,8 @@ void Error_Handler(void);
 /* Private defines -----------------------------------------------------------*/
 #define BUZZER_Pin GPIO_PIN_14
 #define BUZZER_GPIO_Port GPIOC
+#define SD_CS_Pin GPIO_PIN_0
+#define SD_CS_GPIO_Port GPIOB
 #define SAW_RELAY_Pin GPIO_PIN_2
 #define SAW_RELAY_GPIO_Port GPIOB
 

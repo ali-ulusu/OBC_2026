@@ -9,6 +9,7 @@
 #include "lora_uplink.h"
 #include "actuators.h"
 #include "state_machine.h"
+#include "telemetry.h"
 #include <string.h>
 
 // 1 Baytlık Circular DMA Tamponu
@@ -103,8 +104,13 @@ void LoRa_Parse_Byte(uint8_t byte) {
                 }
 
                 else if(current_opcode == OPCODE_IOT) {
-                    // BONUS 2: IOT Modülü (Bir sonraki aşamada dolduracağız)
-                    // IOT_Send_Command(payload_buffer);
+                	// --- SENARYO 3: IOT GÖREVİ ---
+                	// Gelen 6 baytlık şifreyi güvenli bir şekilde telemetri tamponuna kopyala.
+                	// Bir sonraki saniyede telemetri paketi yere gönderilirken bu şifre otomatik olarak
+                	// tüm dünyaya yayınlanacak (Broadcast) ve Yerdeki IoT İstasyonu bunu duyacaktır.
+
+                	strncpy(iot_command_buffer, (char*)payload_buffer, 6);
+                	iot_command_buffer[6] = '\0'; // String sonlandırıcıyı unutmayalım
                 }
             }
             rx_state = WAIT_SYNC1; // Yeni paket için bekle
